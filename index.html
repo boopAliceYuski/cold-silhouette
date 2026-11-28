@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Cold Silhouette</title>
+<meta name="description" content="A foil finish for silhouettes. 给剪影镀一层会变色的冷箔。">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+/* A small bench: the picture on the left, what you do to it on the right (below on a phone). Single dark look, so the film reads. */
+:root { --page:#17161b; --ink:#e9e6ee; --ink2:#a29cab; --chip:#26242d; --on:#e9e6ee; --main:#b5523b; --serif:"Noto Serif SC","Songti SC",STSong,serif; color-scheme:dark; }
+[hidden] { display:none !important; }
+body { margin:0; background:var(--page); color:var(--ink); font:14px/1.7 var(--serif); }
+.wrap { padding-left:max(16px,env(safe-area-inset-left,0px)); padding-right:max(16px,env(safe-area-inset-right,0px)); padding-block:20px 60px; display:flex; flex-wrap:wrap; gap:28px; justify-content:center; align-items:flex-start; }
+.stage { display:grid; gap:14px; justify-items:center; width:min(560px,100%); min-width:0; }
+.stage canvas { display:block; max-width:100%; max-height:78vh; width:auto; height:auto; border-radius:14px; }
+#foil { touch-action:pan-y; cursor:grab; } #orig { cursor:crosshair; }
+.side { width:320px; max-width:100%; display:grid; gap:14px; min-width:0; }
+.set { display:grid; gap:10px; } .set + .set { margin-top:10px; }
+.row { display:flex; gap:8px; flex-wrap:wrap; }
+button { font:inherit; color:var(--ink); background:var(--chip); border:0; border-radius:16px; padding:5px 15px; cursor:pointer; }
+button[aria-pressed="true"] { background:var(--on); color:var(--page); }
+button.main { background:var(--main); color:#fff; }
+button:focus-visible, input:focus-visible { outline:2px solid var(--ink2); outline-offset:2px; }
+label { display:grid; grid-template-columns:6em 1fr 3em; gap:10px; align-items:center; }
+label output { text-align:right; color:var(--ink2); font-variant-numeric:tabular-nums; }
+input[type=range] { width:100%; min-width:0; accent-color:#b9a8dc; }
+.blank { width:100%; aspect-ratio:4/5; max-height:70vh; border-radius:14px; background:#1e1c24; color:var(--ink2); font-size:16px; }
+.name { font-size:20px; line-height:1.3; margin:0; font-weight:400; } .name small { display:block; font-size:13px; color:var(--ink2); }
+#msg { color:var(--ink2); min-height:1.7em; }
+body.drop .stage canvas, body.drop .blank { outline:2px dashed var(--ink2); outline-offset:6px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="stage">
+    <div class="row" id="views" hidden><button data-v="orig" aria-pressed="false">原图</button><button data-v="sil" aria-pressed="false">剪影</button><button data-v="foil" aria-pressed="true">镀膜</button></div>
+    <canvas id="orig" hidden></canvas><canvas id="sil" hidden></canvas><canvas id="foil" hidden></canvas><button class="blank" id="blank">放一张图进来</button>
+  </div>
+  <div class="side">
+    <h1 class="name">Cold Silhouette<small>给剪影镀一层会变色的冷箔 · by Alice &amp; Claude</small></h1>
+    <div class="row"><button class="main" id="open">选一张图</button><input type="file" id="file" accept="image/*" hidden></div>
+    <div class="set" data-work hidden>
+      <label>浓度界线 <input type="range" id="thr" min=".02" max=".95" step=".01"><output></output></label>
+      <label>去碎点 <input type="range" id="speck" min="0" max="100" step="1"><output></output></label>
+      <label id="gapRow" hidden>补缝 <input type="range" id="gap" min="0" max="12" step="1"><output></output></label>
+      <div class="row"><button id="fill" aria-pressed="false">线稿填成面</button><button id="inv" aria-pressed="false">反过来</button><button id="auto">重新认</button></div>
+    </div>
+    <div class="set" data-work hidden>
+      <div class="row" id="grounds"><button id="g0" aria-pressed="true">暗底</button><button id="g1" aria-pressed="false">蓝晒底</button><button id="g2" aria-pressed="false">薰衣草底</button></div>
+      <label>平时透明 <input type="range" id="veil" min="0" max="1" step=".05"><output></output></label>
+      <label>亮起来 <input type="range" id="glow" min=".2" max="1.4" step=".05"><output></output></label>
+      <label>彩光范围 <input type="range" id="range" min="0" max="1" step=".05"><output></output></label>
+      <label>边光 <input type="range" id="rim" min="0" max="1.5" step=".05"><output></output></label>
+      <label>箔的颗粒 <input type="range" id="grain" min="0" max="1.5" step=".05"><output></output></label>
+      <label>色块大小 <input type="range" id="spot" min=".3" max="3" step=".1"><output></output></label>
+    </div>
+    <div class="set" data-work hidden><div class="row" id="saves"><button data-s="clear">存透明底</button><button data-s="ground">存带底的</button><button data-s="sil">存剪影</button></div></div>
+    <div id="msg" role="status"></div>
+  </div>
+</div>
+<script>
+const $=id=>document.getElementById(id), P={veil:.15,glow:.4,range:.7,rim:1.25,grain:.7,spot:1}, K={thr:.5,speck:10,gap:0}, F={fill:false,inv:false};let ground=0,view='foil';
+const cv=$('foil'),gl=cv.getContext('webgl',{preserveDrawingBuffer:true,alpha:true,premultipliedAlpha:true}),say=t=>$('msg').textContent=t;
+const vs='attribute vec2 p;varying vec2 v;void main(){v=p*.5+.5;gl_Position=vec4(p,0.,1.);}';
+const fs=`precision highp float;varying vec2 v;uniform sampler2D a;uniform vec2 tilt,at,size;uniform float cut,spot,ground,pulse,veil,glow,range,rim,grain;
+float hash(vec2 p){p=fract(p*vec2(.1031,.1030));p+=dot(p,p.yx+33.33);return fract((p.x+p.y)*p.x*7.13+p.y);}
+float noise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x),f.y);}
+float fbm(vec2 p){return noise(p)*.55+noise(p*2.1+7.)*.3+noise(p*4.3+3.)*.15;}
+/* lit colours, read off the photo: pale yellow-green, mint, sky, lilac, pink, apricot */
+vec3 foil(float t){t=fract(t)*6.;vec3 a=vec3(.98,1.,.66),b=vec3(.60,1.,.84),c=vec3(.66,.84,1.),d=vec3(.80,.60,1.),e=vec3(1.,.70,.93),f=vec3(1.,.80,.56);
+ return t<1.?mix(a,b,t):t<2.?mix(b,c,t-1.):t<3.?mix(c,d,t-2.):t<4.?mix(d,e,t-3.):t<5.?mix(e,f,t-4.):mix(f,a,t-5.);}
+/* unlit tints: leaf, sage, slate, plum, rust */
+vec3 tint(float t){t=fract(t)*5.;vec3 a=vec3(.52,.58,.30),b=vec3(.36,.52,.42),c=vec3(.40,.48,.56),d=vec3(.50,.41,.56),e=vec3(.63,.42,.38);
+ return t<1.?mix(a,b,t):t<2.?mix(b,c,t-1.):t<3.?mix(c,d,t-2.):t<4.?mix(d,e,t-3.):mix(e,a,t-4.);}
+vec4 tex(vec2 q){return texture2D(a,q);}
+void main(){vec2 q=vec2(v.x,1.-v.y),dim=size*402./1280.;vec2 xy=vec2(q.x*dim.x,874.-dim.y*(1.-q.y));
+ /* what lies under the film: an airbrushed picture with real lights and darks */
+ vec2 w=q,mo=vec2(.746*dim.x,878.-dim.y);vec2 sw=vec2(xy.x*.012+noise(xy/210.)*.8,xy.y*.0026);float strands=noise(sw*vec2(.55,.8)+2.)*.5+noise(xy/170.+4.)*.5,cloud=noise(xy/190.+9.);
+ float moon=exp(-dot((xy-mo)/vec2(150.,190.),(xy-mo)/vec2(150.,190.))*1.1);vec3 bg;
+ if(ground<.5){bg=mix(vec3(.045,.045,.06),vec3(.36,.32,.31),smoothstep(.3,.85,strands)*.7);bg=mix(bg,vec3(.56,.48,.46),moon*.55);bg=mix(bg,vec3(.20,.24,.31),cloud*.45*(1.-moon));bg*=mix(1.,.72,smoothstep(.2,0.,w.x));}
+ else if(ground<1.5){bg=mix(vec3(.07,.14,.36),vec3(.22,.37,.66),smoothstep(.3,.75,strands)*.8);bg=mix(bg,vec3(.50,.63,.84),moon*.55);}
+ else{bg=mix(vec3(.969,.957,.976),vec3(.94,.875,.985),smoothstep(.35,.7,cloud));bg=mix(bg,vec3(.92,.957,.824),smoothstep(.45,.8,strands)*.7);}
+ bg+=(hash(floor(xy*2.5))-.5)*.03;
+ float inq=1.;vec4 A=tex(clamp(q,0.,1.));float cov=A.r*inq;
+ float sh=tex(clamp(q-vec2(.9,1.6)/dim,0.,1.)).r*inq;bg*=1.-sh*(1.-cov)*(ground>1.5?.10:.35);
+ float id=A.b;vec2 n=A.ga;n.x=A.g;n.y=A.a;n=(n-.5)*2.;
+ vec2 hot=vec2(.82*dim.x,874.-.94*dim.y)+tilt*vec2(520.,700.),to=hot-xy;vec2 L=to/max(length(to),120.);
+ /* the film is not perfectly even: where it catches light drifts slowly inside every piece */
+ float drift=fbm(xy/64./spot+id*31.),ga=id*6.283+drift*1.1;vec2 g=vec2(cos(ga),sin(ga)),view=(xy-vec2(201.,560.))/437.;
+ vec2 l=vec2(.3,-.5)+tilt*1.7-view*.7;float x=dot(l,g)*1.9+id*12.566+drift*2.2,s=.5+.5*sin(x);
+ float w1=range<.01?0.:smoothstep(1.-range-.2,1.-range+.22,s);
+ float pool=exp(-dot(to,to)/15000.);float ring=pulse<1.?exp(-pow((distance(xy,at)-pulse*560.)/60.,2.))*(1.-pulse):0.;
+ float cw=clamp((w1+ring)*min(glow,1.),0.,1.),gw=clamp(pool*.8*glow,0.,1.);float roll=.5+.5*sin(dot(l,vec2(-g.y,g.x))*3.2+drift*7.+id*9.);float lit=max(cw*(.5+.5*roll),gw);
+ /* foil grain: short brushed flecks that only show when lit */
+ vec2 r=vec2(dot(xy,g),dot(xy,vec2(-g.y,g.x)));float fl=noise(r*vec2(.12,3.4))*.65+noise(r*vec2(.3,6.2)+5.)*.35,spark=step(.955,noise(xy*2.2+floor(tilt*14.)*3.7));
+ vec3 rb=foil(x*.12+drift*.75+id*1.7+dot(xy,vec2(.6,.8))/260./spot);
+ vec3 hot3=mix(vec3(1.,.82,.48),vec3(1.,.96,.84),fl);
+ vec3 litc=mix(pow(rb,vec3(1.75))*mix(.72,1.02,roll),hot3,gw*.7);litc*=1.+(fl-.5)*.75*grain;litc=mix(litc,vec3(1.),(.26*roll*roll+.3*smoothstep(.62,.9,fl)*grain)*glow*.8);litc+=spark*.25*grain;
+ vec3 un=tint(id*2.3+drift*.5)*(1.+(fl-.5)*.22*grain);
+ float op=mix(1.-veil,.93,smoothstep(0.,.95,lit));
+ float d=dot(n,L),br=smoothstep(.25,.8,noise(xy/11.+id*9.)+.25),up=smoothstep(.12,.55,d)*br*rim,dn=smoothstep(.12,.6,-d)*(.4+.6*br)*min(rim,1.2);
+ vec3 f=mix(un,litc,smoothstep(0.,.8,lit));if(ground>1.5)f=mix(f*.96,pow(f,vec3(1.25)),lit);
+ vec3 hi=mix(vec3(1.,.96,.87),vec3(1.),lit);f=mix(f,hi,clamp(up*(.8+.2*lit),0.,1.));f*=1.-dn*(ground>1.5?.3:.5)*(1.-lit*.35);
+ op=max(op,up*.92);op=mix(op,max(op,.6),dn*(ground>1.5?.5:.9));
+ float al=clamp(cov*op,0.,1.);f=clamp(f,0.,1.);gl_FragColor=cut>.5?vec4(f*al,al):vec4(mix(bg,f,al),1.);}`;
+
+let U={},pr;
+if(gl){pr=gl.createProgram();for(const[k,s]of[[gl.VERTEX_SHADER,vs],[gl.FRAGMENT_SHADER,fs]]){const h=gl.createShader(k);gl.shaderSource(h,s);gl.compileShader(h);if(!gl.getShaderParameter(h,gl.COMPILE_STATUS))console.error(gl.getShaderInfoLog(h));gl.attachShader(pr,h)}
+ gl.bindAttribLocation(pr,0,'p');gl.linkProgram(pr);gl.useProgram(pr);gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,1,-1,-1,1,1,1]),gl.STATIC_DRAW);gl.enableVertexAttribArray(0);gl.vertexAttribPointer(0,2,gl.FLOAT,false,0,0);
+ for(const n of['a','cut','spot','tilt','at','size','ground','pulse','veil','glow','range','rim','grain'])U[n]=gl.getUniformLocation(pr,n);
+ gl.bindTexture(gl.TEXTURE_2D,gl.createTexture());for(const k of[gl.TEXTURE_WRAP_S,gl.TEXTURE_WRAP_T])gl.texParameteri(gl.TEXTURE_2D,k,gl.CLAMP_TO_EDGE);for(const k of[gl.TEXTURE_MIN_FILTER,gl.TEXTURE_MAG_FILTER])gl.texParameteri(gl.TEXTURE_2D,k,gl.LINEAR)}else say('这个浏览器开不了镀膜，只能转剪影');
+
+/* ---- step 1: picture -> how far each pixel is from the ground colour ---- */
+let w=0,h=0,N=0,rgba=null,far=null,ink=null,lab=null,ids=null,name='剪影';
+const lin=new Float32Array(256).map((_,i)=>{const c=i/255;return c<=.04045?c/12.92:Math.pow((c+.055)/1.055,2.4)});
+/* OKLab: light yellow on white counts as dense too, not only dark ink */
+function oklab(r,g,b){const R=lin[r],G=lin[g],B=lin[b],l=Math.cbrt(.4122214708*R+.5363325363*G+.0514459929*B),m=Math.cbrt(.2119034982*R+.6806995451*G+.1073969566*B),s=Math.cbrt(.0883024619*R+.2817188376*G+.6299787005*B);
+ return[.2104542553*l+.793617785*m-.0040720468*s,(1.9779984951*l-2.428592205*m+.4505937099*s)*2,(.0259040371*l+.7827717662*m-.808675766*s)*2]}
+function measure(bg){const o=oklab(...bg);far=new Float32Array(N);for(let i=0;i<N;i++){const a=rgba[i*4+3]/255;if(!a)continue;const p=oklab(rgba[i*4],rgba[i*4+1],rgba[i*4+2]);far[i]=hasAlpha?a:Math.min(1,Math.hypot(p[0]-o[0],p[1]-o[1],p[2]-o[2]))}}
+/* the ground is whatever most of the border is made of */
+function borderColour(){const bins=new Map();const take=i=>{const k=(rgba[i*4]>>4)<<8|(rgba[i*4+1]>>4)<<4|rgba[i*4+2]>>4,b=bins.get(k)||[0,0,0,0];b[0]+=rgba[i*4];b[1]+=rgba[i*4+1];b[2]+=rgba[i*4+2];b[3]++;bins.set(k,b)};
+ for(let x=0;x<w;x+=2){take(x);take((h-1)*w+x)}for(let y=0;y<h;y+=2){take(y*w);take(y*w+w-1)}const b=[...bins.values()].sort((a,c)=>c[3]-a[3])[0];return[0,1,2].map(k=>Math.round(b[k]/b[3]))}
+/* Otsu: the line that best splits sparse from dense */
+function guess(){const H=new Float64Array(256);for(let i=0;i<N;i+=3)H[Math.min(255,far[i]*255|0)]++;let T=0,S=0;H.forEach((c,i)=>{T+=c;S+=c*i});let n=0,s=0,best=-1,lo=0,hi=0;for(let i=0;i<255;i++){n+=H[i];s+=H[i]*i;if(!n||n===T)continue;const d=s/n-(S-s)/(T-n),v=n*(T-n)*d*d;if(v>best*1.000001){best=v;lo=hi=i}else if(v>=best*.999999)hi=i}
+ return Math.max(.04,Math.min(.9,Math.round((lo+hi)/2/255*100)/100))}
+const box=(src,r)=>{if(!r)return src;const t=new Float32Array(N),o=new Float32Array(N),k=2*r+1;for(let y=0;y<h;y++){let s=0;for(let x=-r;x<=r;x++)s+=src[y*w+Math.min(w-1,Math.max(0,x))];for(let x=0;x<w;x++){t[y*w+x]=s/k;s+=src[y*w+Math.min(w-1,x+r+1)]-src[y*w+Math.max(0,x-r)]}}for(let x=0;x<w;x++){let s=0;for(let y=-r;y<=r;y++)s+=t[Math.min(h-1,Math.max(0,y))*w+x];for(let y=0;y<h;y++){o[y*w+x]=s/k;s+=t[Math.min(h-1,y+r+1)*w+x]-t[Math.max(0,y-r)*w+x]}}return o};
+/* ---- step 2: the line -> a silhouette ---- */
+function silhouette(){const soft=Math.min(.2,K.thr*.4,(1-K.thr)*.9+.02),a=K.thr-soft;ink=new Float32Array(N);for(let i=0;i<N;i++){const v=Math.max(0,Math.min(1,(far[i]-a)/(2*soft)));ink[i]=F.inv?1-v:v}
+ const st=new Int32Array(N);
+ if(F.fill){/* whatever the outside cannot reach is inside; small breaks in the line are bridged first */
+  const r=K.gap,wall=r?box(ink,r):ink,lim=r?.35/(2*r+1):.5,out=new Uint8Array(N);let top=0;const go=i=>{if(!out[i]&&wall[i]<lim){out[i]=1;st[top++]=i}};for(let x=0;x<w;x++){go(x);go((h-1)*w+x)}for(let y=0;y<h;y++){go(y*w);go(y*w+w-1)}
+  while(top){const i=st[--top],x=i%w;if(x)go(i-1);if(x<w-1)go(i+1);if(i>=w)go(i-w);if(i<N-w)go(i+w)}
+  let inn=new Float32Array(N);for(let i=0;i<N;i++)inn[i]=out[i]?0:1;if(r){const e=box(inn,r);for(let i=0;i<N;i++)inn[i]=e[i]>.999?1:0}for(let i=0;i<N;i++)if(inn[i])ink[i]=1}
+ lab=new Int32Array(N);ids=[0];const min=K.speck*K.speck*N/2.36e6;let kept=0;for(let s=0;s<N;s++){if(lab[s]||ink[s]<.4)continue;const id=ids.length;let top=0,n=0;st[top++]=s;lab[s]=id;while(top){const i=st[--top];n++;const x=i%w,y=(i/w)|0;for(let dy=-1;dy<2;dy++)for(let dx=-1;dx<2;dx++){const X=x+dx,Y=y+dy;if(X<0||Y<0||X>=w||Y>=h)continue;const j=Y*w+X;if(!lab[j]&&ink[j]>=.4){lab[j]=id;st[top++]=j}}}
+  const ok=n>=Math.max(4,min);kept+=ok;ids.push(ok?(id*.61803)%1:-1)}
+ for(let i=0;i<N;i++)if(lab[i]?ids[lab[i]]<0:ink[i]<.12)ink[i]=0;
+ const c=$('sil');c.width=w;c.height=h;const im=new ImageData(w,h);for(let i=0;i<N;i++){const v=255-ink[i]*255;im.data[i*4]=im.data[i*4+1]=im.data[i*4+2]=v;im.data[i*4+3]=255}c.getContext('2d').putImageData(im,0,0);return kept}
+/* ---- step 3: the silhouette -> film ---- */
+function film(){if(!gl)return;const soft=box(box(ink,2),2),out=new Uint8Array(N*4),at=(x,y)=>soft[Math.max(0,Math.min(h-1,y))*w+Math.max(0,Math.min(w-1,x))];
+ let l2=lab;for(let p=0;p<3;p++){const n=l2.slice();for(let i=w;i<N-w;i++)if(!n[i])n[i]=l2[i-1]||l2[i+1]||l2[i-w]||l2[i+w];l2=n}
+ for(let y=0;y<h;y++)for(let x=0;x<w;x++){const i=y*w+x;out[i*4]=ink[i]*255;out[i*4+1]=Math.max(0,Math.min(255,((at(x-1,y)-at(x+1,y))*1.7+.5)*255));out[i*4+2]=Math.max(0,ids[l2[i]])*255;out[i*4+3]=Math.max(0,Math.min(255,((at(x,y-1)-at(x,y+1))*1.7+.5)*255))}
+ gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,false);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,w,h,0,gl.RGBA,gl.UNSIGNED_BYTE,out);gl.uniform1i(U.a,0);gl.uniform2f(U.size,w,h);cv.width=w;cv.height=h;gl.viewport(0,0,w,h);ready=true;kick()}
+let tm;function redo(now){clearTimeout(tm);const run=()=>{const n=silhouette();film();say(n?'':'这条线下面什么都没剩，把浓度界线往左拉')};now?run():tm=setTimeout(run,90)}
+let hasAlpha=false;
+function load(im,label){const W=im.naturalWidth||im.width,H=im.naturalHeight||im.height;if(!W||!H)return say('这张图读不出来');
+ /* every picture is worked on at the same area, so film and rim always have the same fineness */
+ const k=Math.min(Math.sqrt(1280*1842/(W*H)),4096/Math.max(W,H));w=Math.max(2,Math.round(W*k));h=Math.max(2,Math.round(H*k));N=w*h;name=label||'剪影';
+ const c=$('orig');c.width=w;c.height=h;const g=c.getContext('2d',{willReadFrequently:true});g.imageSmoothingQuality='high';g.drawImage(im,0,0,w,h);rgba=g.getImageData(0,0,w,h).data;
+ let clear=0;for(let i=3;i<N*4;i+=44)clear+=rgba[i]<20;hasAlpha=clear/(N/11)>.02;if(!$('blank').hidden){$('blank').hidden=true;$('views').hidden=false;document.querySelectorAll('[data-work]').forEach(e=>e.hidden=false);show(gl?'foil':'sil')}F.fill=F.inv=false;recognise()}
+function recognise(bg){measure(bg||borderColour());K.thr=hasAlpha&&!bg?.5:guess();sync();redo(true)}
+function take(f){if(!f)return;if(!f.type.startsWith('image/'))return say('要图片才行');say('在看这张图…');const u=URL.createObjectURL(f),im=new Image();im.onload=()=>{load(im,f.name.replace(/\.[^.]+$/,''));URL.revokeObjectURL(u)};im.onerror=()=>{say('这张图打不开，换成 PNG 或 JPG 试试');URL.revokeObjectURL(u)};im.src=u}
+/* ---- light ---- */
+let ready=false,cur=[0,0],drag=[0,0],pulse=1,at=[0,0],raf=0,d0=null;
+const kick=()=>{raf=raf||requestAnimationFrame(frame)};
+function paint(cut){gl.uniform1f(U.cut,cut?1:0);gl.uniform2fv(U.tilt,cur);gl.uniform2fv(U.at,at);gl.uniform1f(U.ground,ground);gl.uniform1f(U.pulse,pulse);for(const k in P)gl.uniform1f(U[k],P[k]);gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT);gl.drawArrays(gl.TRIANGLE_STRIP,0,4)}
+function frame(){raf=0;if(!ready)return;cur=cur.map((c,i)=>c+(drag[i]-c)*.16);if(pulse<1)pulse=Math.min(1,pulse+.022);paint(false);if(pulse<1||Math.hypot(drag[0]-cur[0],drag[1]-cur[1])>.002)kick()}
+cv.addEventListener('pointerdown',e=>{d0=[e.clientX,e.clientY,...drag,0];try{cv.setPointerCapture(e.pointerId)}catch(_){}});
+cv.addEventListener('pointermove',e=>{if(!d0)return;const x=e.clientX-d0[0],y=e.clientY-d0[1];d0[4]=Math.max(d0[4],Math.hypot(x,y));drag=[Math.max(-1,Math.min(1,d0[2]+x/260)),Math.max(-1,Math.min(1,d0[3]+y/420))];kick()});
+cv.addEventListener('pointerup',e=>{if(d0&&d0[4]<6&&!matchMedia('(prefers-reduced-motion: reduce)').matches){const r=cv.getBoundingClientRect(),W=w*402/1280,H=h*402/1280;at=[(e.clientX-r.left)/r.width*W,874-H+(e.clientY-r.top)/r.height*H];pulse=0;kick()}d0=null});
+cv.addEventListener('pointercancel',()=>d0=null);
+/* ---- controls ---- */
+const show=v=>{view=v;for(const b of $('views').children)b.setAttribute('aria-pressed',b.dataset.v===v);for(const k of['orig','sil','foil'])$(k).hidden=k!==v};
+for(const b of $('views').children)b.onclick=()=>show(b.dataset.v);
+const all={...K,...P};const text=(k,v)=>['thr','veil','range'].includes(k)?Math.round(v*100)+'%':['speck','gap'].includes(k)?v:v.toFixed(2);
+function sync(){for(const k in all){const v=k in K?K[k]:P[k];$(k).value=v;$(k).nextElementSibling.textContent=text(k,v)}for(const k in F)$(k).setAttribute('aria-pressed',F[k]);$('gapRow').hidden=!F.fill}
+for(const k in all)$(k).addEventListener('input',()=>{const s=k in K?K:P;s[k]=+$(k).value;$(k).nextElementSibling.textContent=text(k,s[k]);k in K?redo():kick()});
+for(const k in F)$(k).onclick=()=>{F[k]=!F[k];sync();redo(true)};
+$('auto').onclick=()=>{if(rgba)recognise()};
+/* tapping the original says: this colour is the ground */
+$('orig').addEventListener('click',e=>{const r=e.currentTarget.getBoundingClientRect(),i=Math.min(h-1,Math.floor((e.clientY-r.top)/r.height*h))*w+Math.min(w-1,Math.floor((e.clientX-r.left)/r.width*w));recognise([rgba[i*4],rgba[i*4+1],rgba[i*4+2]]);show('sil')});
+[0,1,2].forEach(i=>$('g'+i).onclick=()=>{ground=i;[0,1,2].forEach(k=>$('g'+k).setAttribute('aria-pressed',k===i));kick()});
+$('blank').onclick=$('open').onclick=()=>$('file').click();$('file').onchange=e=>{take(e.target.files[0]);e.target.value=''};
+addEventListener('paste',e=>{const f=[...(e.clipboardData?.files||[])].find(f=>f.type.startsWith('image/'));if(f)take(f)});
+addEventListener('dragover',e=>{e.preventDefault();document.body.classList.add('drop')});addEventListener('dragleave',()=>document.body.classList.remove('drop'));addEventListener('drop',e=>{e.preventDefault();document.body.classList.remove('drop');take(e.dataTransfer.files[0])});
+/* ---- saving ---- */
+const png=c=>new Promise(r=>c.toBlob(r,'image/png'));
+for(const b of $('saves').children)b.onclick=async()=>{if(!rgba||(!ready&&b.dataset.s!=='sil'))return;const s=b.dataset.s;let blob;
+ if(s==='sil')blob=await png($('sil'));else{const p=pulse;pulse=1;paint(s==='clear');const t=document.createElement('canvas');t.width=w;t.height=h;t.getContext('2d').drawImage(cv,0,0);pulse=p;paint(false);blob=await png(t)}
+ const filename=name.replace(/[\\/:*?"<>|]/g,'')+({clear:'-镀膜透明底',ground:'-镀膜',sil:'-剪影'})[s]+'.png';
+ try{{const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=filename;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000);say('存到下载文件夹了')}}catch(e){say('没存成，再点一次试试')}};
+sync();
+</script>
+</body>
+</html>
